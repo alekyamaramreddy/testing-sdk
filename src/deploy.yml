@@ -1,0 +1,69 @@
+  # ── 1. Build once ──────────────────────────────────────────────────────────
+  build:
+    name: Build
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.ver.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - run: npm ci
+
+      - name: Derive semver
+        id: ver
+        run: |
+          if [ -n "${{ inputs.version }}" ]; then
+            VERSION="${{ inputs.version }}"
+          else
+            BASE=$(node -p "require('./package.json').version")
+            MAJOR_MINOR=$(echo "$BASE" | cut -d. -f1,2)
+            VERSION="${MAJOR_MINOR}.${GITHUB_RUN_NUMBER}"
+          fi
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "Building version $VERSION"
+
+      - name: Build (frozen keys)
+        run: npm run build:ci
+
+      - name: Upload build output
+        uses: actions/upload-artifact@v4
+        with:
+          name: app-build-${{ github.run_id }}
+          path: |
+            dist/**
+            .now/**
+          retention-days: 30
+          include-hidden-files: true
+
+  # ── 2. Dev install (direct SDK) ─────────────────────────────────────────────
+  dev-install:
+    name: Install to Dev
+    needs: build
+    runs-on: ubuntu-latest
+    environment: dev
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+      - run: npm ci
+      - name: Download build output
+        uses: actions/download-artifact@v4
+        with:
+          name: app-build-${{ github.run_id }}
+      - name: now-sdk install to Dev
+        env:
+          SN_SDK_NODE_ENV: SN_SDK_CI_INSTALL
+          SN_SDK_AUTH_TYPE: oauth
+          SN_SDK_INSTANCE_URL: ${{ secrets.SN_INSTANCE_URL }}
+          SN_SDK_OAUTH_CLIENT_ID: ${{ secrets.SN_OAUTH_CLIENT_ID }}
+          SN_SDK_OAUTH_CLIENT_SECRET: ${{ secrets.SN_OAUTH_CLIENT_SECRET }}
+        run: npx now-sdk install
+
+  
